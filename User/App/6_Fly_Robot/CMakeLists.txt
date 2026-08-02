@@ -12,7 +12,9 @@ file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS
 )
 
 # 2. 把 Fly Robot 的源文件编译成静态库
-add_library(App_Module STATIC ${APP_SOURCES})
+add_library(App_Module STATIC ${APP_SOURCES}
+        Motor_Test/MF9025_Test.c
+        Motor_Test/MF9025_Test.h)
 
 # 3. 递归搜索 6_Fly_Robot 目录下的全部头文件
 file(GLOB_RECURSE APP_HEADER_FILES CONFIGURE_DEPENDS

@@ -23,6 +23,9 @@ void System_Init(void)
         &hfdcan1,
         FDCAN_RX_FIFO0
     );
+    FDCAN_Config(
+        &hfdcan2,
+        FDCAN_RX_FIFO1);
 
     /*
      * 扫描CAN_Reg_Sec，将Robot_Config.c中的0x142节点

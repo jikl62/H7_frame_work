@@ -5,6 +5,8 @@
 #include  "usart.h"
 #include "Robot_Config.h"
 #include "fdcan.h"
+#include "BSP_FDCAN.h"
+#include "MF9025_Test.h"
 
 
 /**
@@ -56,60 +58,53 @@ void IMU_Task(void *argument)
     }
 }
 
-
 /**
- * @brief ID为2的MF9025V2单电机测试任务
+ * @brief MF9025V2最简转动测试任务
  *
- * 使用FDCAN1和瓴控CAN协议V2.35，以100Hz发送30rpm速度闭环命令。
+ * All_Task只负责执行顺序，不负责协议组帧。
  */
 void Motor_Task(void *argument)
 {
     (void)argument;
 
-    const uint16_t motor_id = 2U;
-    const int32_t speed_command = 18000;
-    const uint32_t period_ticks = 10U;
+    /**
+     * 等待H7、FDCAN和电机完成上电。
+     */
+    (void)osDelay(1000U);
 
-    /* 等待系统、电机驱动器和CAN收发器稳定。 */
-    (void)osDelay(300U);
+    /**
+     * ID为2的电机进入运行状态。
+     */
+    (void)MF9025_Test_SendRun(
+        &hfdcan1,
+        2U
+    );
 
-    /* 恢复运行；发送FIFO临时繁忙时仅重试一次。 */
-    if (LK_Motor_Run(
-            &hfdcan1,
-            motor_id) != 0U)
-    {
-        (void)osDelay(5U);
+    /**
+     * 等待驱动器处理运行命令。
+     */
+    (void)osDelay(200U);
 
-        if (LK_Motor_Run(
-                &hfdcan1,
-                motor_id) != 0U)
-        {
-            mf9025.tx_fail_count++;
-        }
-    }
+    /**
+     * 发送60rpm速度命令。
+     *
+     * 60rpm = 360度/秒
+     * 协议单位为0.01度/秒：
+     *
+     * 360 × 100 = 36000
+     */
+    (void)MF9025_Test_SendSpeed(
+        &hfdcan1,
+        2U,
+        -36000
+    );
 
-    /* 给电机驱动器预留运行状态切换时间。 */
-    (void)osDelay(20U);
-
-    uint32_t next_wakeup_tick =
-        osKernelGetTickCount();
-
+    /**
+     * 此后不再重复发送。
+     */
     for (;;)
     {
-        /* 18000 × 0.01度/秒 = 180度/秒 = 30rpm。 */
-        if (LK_Motor_Speed_Send(
-                &hfdcan1,
-                motor_id,
-                speed_command) != 0U)
-        {
-            mf9025.tx_fail_count++;
-        }
-
-        next_wakeup_tick += period_ticks;
-
-        (void)osDelayUntil(
-            next_wakeup_tick
-        );
+        (void)osDelay(1000U);
     }
 }
 

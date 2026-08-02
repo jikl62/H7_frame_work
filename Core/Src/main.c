@@ -152,6 +152,31 @@ void SystemClock_Config(void)
 {
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+  RCC_PeriphCLKInitTypeDef PeriphClkInitStruct = {0};
+  if (HAL_RCC_ClockConfig(
+        &RCC_ClkInitStruct,
+        FLASH_LATENCY_3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /*
+ * 明确选择PLL1Q作为FDCAN内核时钟。
+ *
+ * 当前PLL1Q：
+ * 24MHz / 3 × 68.75 / 5 = 110MHz
+ */
+PeriphClkInitStruct.PeriphClockSelection =
+    RCC_PERIPHCLK_FDCAN;
+
+PeriphClkInitStruct.FdcanClockSelection =
+    RCC_FDCANCLKSOURCE_PLL;
+
+if (HAL_RCCEx_PeriphCLKConfig(
+        &PeriphClkInitStruct) != HAL_OK)
+{
+    Error_Handler();
+}
 
   /** Supply configuration update enable
   */
