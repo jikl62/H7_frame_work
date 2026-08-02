@@ -13,9 +13,15 @@ void LK_Motor_Resolve(void *instance, uint8_t *RxMessage)
 
     DATA->offline.last_feed_tick = HAL_GetTick();
     DATA->temp = RxMessage[1];
-    DATA->Current = ((uint16_t)RxMessage[3] << 8 | RxMessage[2]);
+    DATA->Current = (int16_t)(
+        ((uint16_t)RxMessage[3] << 8U) |
+        (uint16_t)RxMessage[2]
+    );
     DATA->lastRawSpeed = DATA->rawSpeed;
-    DATA->rawSpeed     = ((uint16_t)RxMessage[5] << 8 | RxMessage[4]);
+    DATA->rawSpeed = (int16_t)(
+        ((uint16_t)RxMessage[5] << 8U) |
+        (uint16_t)RxMessage[4]
+    );
     DATA->lastRawEncode = DATA->rawEncode;
     DATA->rawEncode     = ((uint16_t)RxMessage[7] << 8 | RxMessage[6]);
     if(DATA->State)
@@ -57,6 +63,7 @@ void LK_Motor_Iq_Send(FDCAN_HandleTypeDef* hcan, uint16_t motor_id, int16_t iq)
 
     FDCAN_Send_Msg(hcan, 0x140 + motor_id, data, 8);
 }
+
 /**
  * @brief LK 读取电机数据
  */
@@ -74,4 +81,61 @@ void LK_Motor_Data_Read(FDCAN_HandleTypeDef* hcan, uint16_t motor_id)
     data[7] = 0x00;
 
     FDCAN_Send_Msg(hcan, 0x140 + motor_id, data, 8);
+}
+
+/**
+ * @brief 从0x81停止状态恢复瓴控电机运行
+ */
+uint8_t LK_Motor_Run(
+    FDCAN_HandleTypeDef *hcan,
+    uint16_t motor_id)
+{
+    uint8_t data[8] = {
+        0x88U,
+        0x00U,
+        0x00U,
+        0x00U,
+        0x00U,
+        0x00U,
+        0x00U,
+        0x00U
+    };
+
+    return FDCAN_Send_Msg(
+        hcan,
+        0x140U + (uint32_t)motor_id,
+        data,
+        8U
+    );
+}
+
+/**
+ * @brief 瓴控电机0xA2速度闭环控制
+ */
+uint8_t LK_Motor_Speed_Send(
+    FDCAN_HandleTypeDef *hcan,
+    uint16_t motor_id,
+    int32_t speed_control)
+{
+    /* 转为无符号数后拆分字节，负速度同样保留正确的补码。 */
+    const uint32_t raw_speed =
+        (uint32_t)speed_control;
+
+    uint8_t data[8] = {
+        0xA2U,
+        0x00U,
+        0x00U,
+        0x00U,
+        (uint8_t)(raw_speed & 0xFFU),
+        (uint8_t)((raw_speed >> 8U) & 0xFFU),
+        (uint8_t)((raw_speed >> 16U) & 0xFFU),
+        (uint8_t)((raw_speed >> 24U) & 0xFFU)
+    };
+
+    return FDCAN_Send_Msg(
+        hcan,
+        0x140U + (uint32_t)motor_id,
+        data,
+        8U
+    );
 }

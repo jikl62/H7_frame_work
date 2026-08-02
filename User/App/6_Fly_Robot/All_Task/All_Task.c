@@ -3,6 +3,8 @@
 #include "IMU_Task.h"
 #include "Vofa.h"
 #include  "usart.h"
+#include "Robot_Config.h"
+#include "fdcan.h"
 
 
 /**
@@ -51,6 +53,63 @@ void IMU_Task(void *argument)
          * 阻塞到指定的绝对系统Tick。
          */
         (void)osDelayUntil(next_wakeup_tick);
+    }
+}
+
+
+/**
+ * @brief ID为2的MF9025V2单电机测试任务
+ *
+ * 使用FDCAN1和瓴控CAN协议V2.35，以100Hz发送30rpm速度闭环命令。
+ */
+void Motor_Task(void *argument)
+{
+    (void)argument;
+
+    const uint16_t motor_id = 2U;
+    const int32_t speed_command = 18000;
+    const uint32_t period_ticks = 10U;
+
+    /* 等待系统、电机驱动器和CAN收发器稳定。 */
+    (void)osDelay(300U);
+
+    /* 恢复运行；发送FIFO临时繁忙时仅重试一次。 */
+    if (LK_Motor_Run(
+            &hfdcan1,
+            motor_id) != 0U)
+    {
+        (void)osDelay(5U);
+
+        if (LK_Motor_Run(
+                &hfdcan1,
+                motor_id) != 0U)
+        {
+            mf9025.tx_fail_count++;
+        }
+    }
+
+    /* 给电机驱动器预留运行状态切换时间。 */
+    (void)osDelay(20U);
+
+    uint32_t next_wakeup_tick =
+        osKernelGetTickCount();
+
+    for (;;)
+    {
+        /* 18000 × 0.01度/秒 = 180度/秒 = 30rpm。 */
+        if (LK_Motor_Speed_Send(
+                &hfdcan1,
+                motor_id,
+                speed_command) != 0U)
+        {
+            mf9025.tx_fail_count++;
+        }
+
+        next_wakeup_tick += period_ticks;
+
+        (void)osDelayUntil(
+            next_wakeup_tick
+        );
     }
 }
 
