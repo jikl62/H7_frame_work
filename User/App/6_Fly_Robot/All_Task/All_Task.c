@@ -59,9 +59,7 @@ void IMU_Task(void *argument)
 }
 
 /**
- * @brief MF9025V2最简转动测试任务
- *
- * All_Task只负责执行顺序，不负责协议组帧。
+ * @brief MF9025V2单电机速度-电流双环PID任务
  */
 void Motor_Task(void *argument)
 {
@@ -72,12 +70,15 @@ void Motor_Task(void *argument)
      */
     (void)osDelay(1000U);
 
-    /**
-     * ID为2的电机进入运行状态。
+    /*
+     * 原速度为-60rpm，翻倍后为-120rpm。
+     * -120rpm × 6 = -720度/秒。
      */
-    (void)MF9025_Test_SendRun(
+    (void)MF9025_Test_PID_Init(
+        &mf9025,
         &hfdcan1,
-        2U
+        2U,
+        -720.0f
     );
 
     /**
@@ -85,26 +86,15 @@ void Motor_Task(void *argument)
      */
     (void)osDelay(200U);
 
-    /**
-     * 发送60rpm速度命令。
-     *
-     * 60rpm = 360度/秒
-     * 协议单位为0.01度/秒：
-     *
-     * 360 × 100 = 36000
-     */
-    (void)MF9025_Test_SendSpeed(
-        &hfdcan1,
-        2U,
-        -36000
-    );
+    /* 电流环1kHz运行，速度环由控制函数内部10分频到100Hz。 */
+    uint32_t next_wakeup_tick = osKernelGetTickCount();
 
-    /**
-     * 此后不再重复发送。
-     */
     for (;;)
     {
-        (void)osDelay(1000U);
+        MF9025_Test_PID_Update(&mf9025);
+
+        next_wakeup_tick += 1U;
+        (void)osDelayUntil(next_wakeup_tick);
     }
 }
 

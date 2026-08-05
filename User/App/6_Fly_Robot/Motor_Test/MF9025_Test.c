@@ -1,101 +1,117 @@
 #include "MF9025_Test.h"
-#include "BSP_FDCAN.h"
+#include "Horizon_MATH.h"
 
-/**
- * @brief MF9025最简测试状态
- */
-MF9025_Test_State_t g_mf9025_test_state =
-{
-    .stage                = 0U,
-    .run_enqueue_result   = 0xFFU,
-    .speed_enqueue_result = 0xFFU
-};
-
-/**
- * @brief 发送一次0x88运行命令
- */
-uint8_t MF9025_Test_SendRun(
+uint8_t MF9025_Test_PID_Init(
+    MF9025_Control_t *control,
     FDCAN_HandleTypeDef *hfdcan,
-    uint16_t motor_id)
+    uint16_t motor_id,
+    float target_speed_deg_s)
 {
-    /*
-     * 瓴控单电机标准帧ID：
-     * 0x140 + motor_id
-     */
-    const uint32_t can_id =
-        0x140U + (uint32_t)motor_id;
-
-    uint8_t data[8] =
+    if ((control == NULL) || (hfdcan == NULL))
     {
-        0x88U,
-        0x00U,
-        0x00U,
-        0x00U,
-        0x00U,
-        0x00U,
-        0x00U,
-        0x00U
-    };
+        return 1U;
+    }
 
-    const uint8_t result =
-        FDCAN_Send_Msg(
-            hfdcan,
-            can_id,
-            data,
-            8U
-        );
+    /*
+     * 外环输入/反馈均为度每秒，输出为瓴控电流原始值。
+     * 先给足启动电流，同时用积分限幅避免持续饱和。
+     */
+    float speed_pid_param[3] = {1.20f, 0.015f, 0.0f};
+    PID_Init(
+        &control->speed_pid,
+        1000.0f,
+        350.0f,
+        speed_pid_param,
+        0.0f,
+        0.0f,
+        0.0f,
+        0.0f,
+        0U,
+        Integral_Limit | Trapezoid_Intergral
+    );
 
-    g_mf9025_test_state.run_enqueue_result =
-        result;
+    /*
+     * 内环输出是叠加在电流给定上的修正量，最终A1命令限幅到±1200。
+     */
+    float current_pid_param[3] = {0.25f, 0.002f, 0.0f};
+    PID_Init(
+        &control->current_pid,
+        300.0f,
+        150.0f,
+        current_pid_param,
+        0.0f,
+        0.0f,
+        0.0f,
+        0.0f,
+        0U,
+        Integral_Limit | Trapezoid_Intergral
+    );
 
-    g_mf9025_test_state.stage = 1U;
+    (void)PID_Clear(&control->speed_pid);
+    (void)PID_Clear(&control->current_pid);
+
+    control->hfdcan = hfdcan;
+    control->motor_id = motor_id;
+    control->target_speed_deg_s = target_speed_deg_s;
+    control->current_reference = 0.0f;
+    control->iq_command = 0;
+    control->speed_loop_divider = 0U;
+    control->initialized = 1U;
+
+    const uint8_t result = LK_Motor_Run(hfdcan, motor_id);
+    if (result != 0U)
+    {
+        control->tx_fail_count++;
+    }
 
     return result;
 }
 
-/**
- * @brief 发送一次0xA2速度闭环命令
- */
-uint8_t MF9025_Test_SendSpeed(
-    FDCAN_HandleTypeDef *hfdcan,
-    uint16_t motor_id,
-    int32_t speed_control)
+void MF9025_Test_PID_Update(MF9025_Control_t *control)
 {
-    const uint32_t can_id =
-        0x140U + (uint32_t)motor_id;
-
-    /*
-     * 转为uint32_t后按小端顺序拆分。
-     * 正负速度都能保留正确的二进制补码。
-     */
-    const uint32_t raw_speed =
-        (uint32_t)speed_control;
-
-    uint8_t data[8] =
+    if ((control == NULL) ||
+        (control->initialized == 0U) ||
+        (control->hfdcan == NULL))
     {
-        0xA2U,
-        0x00U,
-        0x00U,
-        0x00U,
+        return;
+    }
 
-        (uint8_t)(raw_speed & 0xFFU),
-        (uint8_t)((raw_speed >> 8U) & 0xFFU),
-        (uint8_t)((raw_speed >> 16U) & 0xFFU),
-        (uint8_t)((raw_speed >> 24U) & 0xFFU)
-    };
-
-    const uint8_t result =
-        FDCAN_Send_Msg(
-            hfdcan,
-            can_id,
-            data,
-            8U
+    /* 外速度环100Hz：速度误差转换为目标电流。 */
+    if (control->speed_loop_divider == 0U)
+    {
+        control->current_reference = PID_Calculate(
+            &control->speed_pid,
+            (float)control->feedback.rawSpeed,
+            control->target_speed_deg_s
         );
+    }
 
-    g_mf9025_test_state.speed_enqueue_result =
-        result;
+    control->speed_loop_divider++;
+    if (control->speed_loop_divider >= 10U)
+    {
+        control->speed_loop_divider = 0U;
+    }
 
-    g_mf9025_test_state.stage = 2U;
+    /* 内电流环：用实测电流修正目标电流，再交给A1电流控制命令。 */
+    const float current_correction = PID_Calculate(
+        &control->current_pid,
+        (float)control->feedback.Current,
+        control->current_reference
+    );
 
-    return result;
+    const float iq_command = MATH_Limit_float(
+        1200.0f,
+        -1200.0f,
+        control->current_reference + current_correction
+    );
+
+    control->iq_command = (int16_t)iq_command;
+
+    if (LK_Motor_Iq_Send(
+            control->hfdcan,
+            control->motor_id,
+            control->iq_command) != 0U)
+    {
+        control->tx_fail_count++;
+    }
 }

@@ -46,22 +46,24 @@ void LK_Motor_Resolve(void *instance, uint8_t *RxMessage)
 /**
  * @brief LK iq控制
  */
-void LK_Motor_Iq_Send(FDCAN_HandleTypeDef* hcan, uint16_t motor_id, int16_t iq)
+uint8_t LK_Motor_Iq_Send(FDCAN_HandleTypeDef* hcan, uint16_t motor_id, int16_t iq)
 {
     uint8_t data[8];
+    const uint16_t raw_iq = (uint16_t)iq;
 
     data[0] = 0xA1;
     data[1] = 0x00;
     data[2] = 0x00;
     data[3] = 0x00;
 
-    data[4] = iq;
-    data[5] = iq >> 8;
+    /* 按小端顺序发送，负电流保留int16_t补码。 */
+    data[4] = (uint8_t)(raw_iq & 0xFFU);
+    data[5] = (uint8_t)((raw_iq >> 8U) & 0xFFU);
 
     data[6] = 0x00;
     data[7] = 0x00;
 
-    FDCAN_Send_Msg(hcan, 0x140 + motor_id, data, 8);
+    return FDCAN_Send_Msg(hcan, 0x140 + motor_id, data, 8);
 }
 
 /**

@@ -2,68 +2,32 @@
 #define H7_FRAMEWORK_MF9025_TEST_H
 
 #include <stdint.h>
-#include "fdcan.h"
+#include "Robot_Config.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
     /**
-     * @brief MF9025最简发送测试状态
-     *
-     * stage：
-     * 0：尚未发送
-     * 1：已经执行运行命令发送
-     * 2：已经执行速度命令发送
-     *
-     * enqueue_result：
-     * 0：成功加入FDCAN发送FIFO
-     * 1：加入发送FIFO失败
-     * 0xFF：尚未执行
+     * @brief 初始化单个MF9025的速度-电流双环PID并发送运行命令
+     * @param control            电机控制结构体
+     * @param hfdcan             使用的FDCAN
+     * @param motor_id           电机ID
+     * @param target_speed_deg_s 目标速度，单位度/秒
+     * @return 0：运行命令成功加入发送FIFO；1：失败
      */
-    typedef struct
-    {
-        volatile uint8_t stage;
-
-        volatile uint8_t run_enqueue_result;
-        volatile uint8_t speed_enqueue_result;
-
-    } MF9025_Test_State_t;
-
-    /**
-     * @brief 测试状态的唯一全局实例
-     *
-     * 仅用于Ozone观察，不放在All_Task.c中。
-     */
-    extern MF9025_Test_State_t g_mf9025_test_state;
-
-    /**
-     * @brief 发送一次0x88运行命令
-     *
-     * @param hfdcan   使用的FDCAN
-     * @param motor_id 电机ID
-     *
-     * @return 0：成功加入发送FIFO；1：失败
-     */
-    uint8_t MF9025_Test_SendRun(
-        FDCAN_HandleTypeDef *hfdcan,
-        uint16_t motor_id
-    );
-
-    /**
-     * @brief 发送一次0xA2速度闭环命令
-     *
-     * @param hfdcan       使用的FDCAN
-     * @param motor_id     电机ID
-     * @param speed_control 速度控制值，单位0.01度/秒
-     *
-     * @return 0：成功加入发送FIFO；1：失败
-     */
-    uint8_t MF9025_Test_SendSpeed(
+    uint8_t MF9025_Test_PID_Init(
+        MF9025_Control_t *control,
         FDCAN_HandleTypeDef *hfdcan,
         uint16_t motor_id,
-        int32_t speed_control
+        float target_speed_deg_s
     );
+
+    /**
+     * @brief 执行一次速度外环和电流内环计算，并发送A1电流命令
+     * @note 由Motor_Task每1ms调用；电流内环1kHz，速度外环内部10分频为100Hz。
+     */
+    void MF9025_Test_PID_Update(MF9025_Control_t *control);
 
 #ifdef __cplusplus
 }

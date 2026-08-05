@@ -31,7 +31,7 @@ typedef struct
 }LK_MOTOR_DATA_Typedef;
 
 void LK_Motor_Resolve(void *instance, uint8_t *RxMessage);
-void LK_Motor_Iq_Send(FDCAN_HandleTypeDef* hcan, uint16_t motor_id, int16_t iq);
+uint8_t LK_Motor_Iq_Send(FDCAN_HandleTypeDef* hcan, uint16_t motor_id, int16_t iq);
 void LK_Motor_Data_Read(FDCAN_HandleTypeDef* hcan, uint16_t motor_id);
 
 /**
