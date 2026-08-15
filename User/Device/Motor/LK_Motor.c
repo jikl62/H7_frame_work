@@ -11,7 +11,26 @@ void LK_Motor_Resolve(void *instance, uint8_t *RxMessage)
 {
     LK_MOTOR_DATA_Typedef *DATA = instance;
 
+    if ((DATA == NULL) || (RxMessage == NULL))
+    {
+        return;
+    }
+
+    const uint8_t command = RxMessage[0];
+
+    /*
+     * 0x88/0x81 等回复是命令回显，不包含温度、电流、速度和编码器。
+     * 只有状态2和各闭环控制回复具有下面的统一状态字段。
+     */
+    if (!((command == 0x9CU) ||
+          ((command >= 0xA1U) && (command <= 0xA8U))))
+    {
+        return;
+    }
+
     DATA->offline.last_feed_tick = HAL_GetTick();
+    DATA->offline.is_online = true;
+    DATA->last_command = command;
     DATA->temp = RxMessage[1];
     DATA->Current = (int16_t)(
         ((uint16_t)RxMessage[3] << 8U) |
@@ -24,7 +43,7 @@ void LK_Motor_Resolve(void *instance, uint8_t *RxMessage)
     );
     DATA->lastRawEncode = DATA->rawEncode;
     DATA->rawEncode     = ((uint16_t)RxMessage[7] << 8 | RxMessage[6]);
-    if(DATA->State)
+    if(DATA->State != 0U)
     {
         int32_t diff = DATA->rawEncode - DATA->lastRawEncode;
         if(diff < -40000)
@@ -38,9 +57,31 @@ void LK_Motor_Resolve(void *instance, uint8_t *RxMessage)
     }
     else
     {
+        DATA->lastRawEncode = DATA->rawEncode;
+        DATA->round = 0;
         DATA->conEncode =
             (float)DATA->rawEncode * 360.0f / 65536.0f;
+        DATA->lastConEncode = DATA->conEncode;
+        DATA->State = 1U;
     }
+
+    DATA->rx_count++;
+}
+
+static uint8_t LK_Motor_Simple_Command(
+    FDCAN_HandleTypeDef *hcan,
+    uint16_t motor_id,
+    uint8_t command)
+{
+    uint8_t data[8] = {
+        command, 0U, 0U, 0U, 0U, 0U, 0U, 0U
+    };
+
+    return FDCAN_Send_Msg(
+        hcan,
+        0x140U + (uint32_t)motor_id,
+        data,
+        8U);
 }
 
 /**
@@ -92,23 +133,21 @@ uint8_t LK_Motor_Run(
     FDCAN_HandleTypeDef *hcan,
     uint16_t motor_id)
 {
-    uint8_t data[8] = {
-        0x88U,
-        0x00U,
-        0x00U,
-        0x00U,
-        0x00U,
-        0x00U,
-        0x00U,
-        0x00U
-    };
+    return LK_Motor_Simple_Command(hcan, motor_id, 0x88U);
+}
 
-    return FDCAN_Send_Msg(
-        hcan,
-        0x140U + (uint32_t)motor_id,
-        data,
-        8U
-    );
+uint8_t LK_Motor_Stop(
+    FDCAN_HandleTypeDef *hcan,
+    uint16_t motor_id)
+{
+    return LK_Motor_Simple_Command(hcan, motor_id, 0x81U);
+}
+
+uint8_t LK_Motor_Off(
+    FDCAN_HandleTypeDef *hcan,
+    uint16_t motor_id)
+{
+    return LK_Motor_Simple_Command(hcan, motor_id, 0x80U);
 }
 
 /**

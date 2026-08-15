@@ -16,6 +16,7 @@ typedef struct {
     uint16_t expected_size;
     void *device_ptr;
     BSP_UART_Callback_t resolve;
+    uint16_t last_dma_position;
 } BSP_UART_Slot_t;
 
 void BSP_UART_Register_Slot(UART_HandleTypeDef *huart,

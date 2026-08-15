@@ -76,6 +76,7 @@ void BSP_UART_Register_Slot(UART_HandleTypeDef *huart,
     BSP_UART_Table[idx].expected_size = expected_size;
     BSP_UART_Table[idx].device_ptr    = device_ptr; // 存下应用层变量地址
     BSP_UART_Table[idx].resolve       = callback;
+    BSP_UART_Table[idx].last_dma_position = 0U;
     g_uart_registered_mask[idx]       = 1;
 
     UART_ReceiveToIdle_DMA(huart, rx_buf0, dma_size);
@@ -122,15 +123,94 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
     if (idx == 0 || g_uart_registered_mask[idx] == 0) return;
 
     BSP_UART_Slot_t *slot = &BSP_UART_Table[idx];
-    uint8_t *pData = huart->pRxBuffPtr;
 
+    if ((huart->hdmarx != NULL) &&
+        (huart->hdmarx->Init.Mode == DMA_CIRCULAR))
+    {
+        /*
+         * HAL 在循环 DMA 下传入的是当前写入位置，不是本次新增长度。
+         * 旧实现每次回调重新启动一个仍处于 BUSY 的 DMA，导致第二帧以后失效。
+         */
+        if ((Size > slot->dma_rx_size) ||
+            (slot->rx_buf0 == NULL))
+        {
+            return;
+        }
+
+        const uint16_t previous = slot->last_dma_position;
+
+        if ((Size > previous) && (slot->resolve != NULL))
+        {
+            const uint16_t length = (uint16_t)(Size - previous);
+            if ((slot->expected_size == 0U) ||
+                (length == slot->expected_size))
+            {
+                slot->resolve(
+                    &slot->rx_buf0[previous],
+                    slot->device_ptr,
+                    length);
+            }
+        }
+        else if ((Size < previous) && (slot->resolve != NULL))
+        {
+            const uint16_t tail_length =
+                (uint16_t)(slot->dma_rx_size - previous);
+
+            if (tail_length > 0U)
+            {
+                if ((slot->expected_size == 0U) ||
+                    (tail_length == slot->expected_size))
+                {
+                    slot->resolve(
+                        &slot->rx_buf0[previous],
+                        slot->device_ptr,
+                        tail_length);
+                }
+            }
+
+            if (Size > 0U)
+            {
+                if ((slot->expected_size == 0U) ||
+                    (Size == slot->expected_size))
+                {
+                    slot->resolve(
+                        slot->rx_buf0,
+                        slot->device_ptr,
+                        Size);
+                }
+            }
+        }
+
+        if ((Size == previous) &&
+            (Size == slot->dma_rx_size) &&
+            (HAL_UARTEx_GetRxEventType(huart) == HAL_UART_RXEVENT_TC) &&
+            (slot->resolve != NULL))
+        {
+            /* 固定帧长恰好等于 DMA 缓冲区时，每一圈 TC 的位置都相同。 */
+            if ((slot->expected_size == 0U) ||
+                (Size == slot->expected_size))
+            {
+                slot->resolve(
+                    slot->rx_buf0,
+                    slot->device_ptr,
+                    Size);
+            }
+        }
+
+        /* 同一位置的 IDLE（常见于 TC 之后）必须去重。 */
+        slot->last_dma_position = Size;
+        return;
+    }
+
+    uint8_t *pData = huart->pRxBuffPtr;
     uint8_t *next_buf = slot->rx_buf0;
     if (slot->rx_buf1 != NULL) {
         next_buf = (pData == slot->rx_buf0) ? slot->rx_buf1 : slot->rx_buf0;
     }
-    UART_ReceiveToIdle_DMA(huart, next_buf, slot->dma_rx_size);
 
-    if (slot->expected_size != 0 && Size != slot->expected_size) return;
+    (void)UART_ReceiveToIdle_DMA(huart, next_buf, slot->dma_rx_size);
+
+    if ((slot->expected_size != 0U) && (Size != slot->expected_size)) return;
     if (slot->resolve != NULL) {
         slot->resolve(pData, slot->device_ptr, Size);
     }
@@ -143,5 +223,10 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     uint8_t idx = Get_UART_Bus_Index(huart);
     if (idx == 0 || g_uart_registered_mask[idx] == 0) return;
-    UART_ReceiveToIdle_DMA(huart, BSP_UART_Table[idx].rx_buf0, BSP_UART_Table[idx].dma_rx_size);
+    (void)HAL_UART_AbortReceive(huart);
+    BSP_UART_Table[idx].last_dma_position = 0U;
+    (void)UART_ReceiveToIdle_DMA(
+        huart,
+        BSP_UART_Table[idx].rx_buf0,
+        BSP_UART_Table[idx].dma_rx_size);
 }

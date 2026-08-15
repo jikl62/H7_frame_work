@@ -268,7 +268,9 @@ void vqf_update(struct VQF_FILTER_t *f, float gx, float gy, float gz, float ax, 
     vqf_quatMultiply(accCorrQuat, f->accQuat, f->accQuat);
     vqf_normalize(f->accQuat, 4);
 
-    f->lastAccCorrAngularRate = acosf(accEarth[2])/f->accTs;
+    const vqf_real_t vertical =
+        fminf(1.0f, fmaxf(-1.0f, accEarth[2]));
+    f->lastAccCorrAngularRate = acosf(vertical)/f->accTs;
 
     // 卡尔曼零偏估计 (Kalman Filter Bias Estimation)
     if (f->motionBiasEstEnabled || f->restBiasEstEnabled) {

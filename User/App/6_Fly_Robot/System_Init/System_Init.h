@@ -9,7 +9,7 @@ extern "C" {
      * @brief Fly Robot 系统初始化入口
      *
      * 该函数由 Core/Src/main.c 在启动 FreeRTOS 调度器之前调用。
-     * 当前第一阶段仅保留空实现，用于验证 App 骨架能够正常链接。
+     * 完成电源、FDCAN、UART/S.BUS、命令模块和 BMI088 初始化。
      */
     void System_Init(void);
 

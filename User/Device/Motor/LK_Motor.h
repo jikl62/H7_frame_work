@@ -27,6 +27,8 @@ typedef struct
     float lastConEncode;
 
     uint8_t State;
+    uint8_t last_command;
+    volatile uint32_t rx_count;
 
 }LK_MOTOR_DATA_Typedef;
 
@@ -39,6 +41,16 @@ void LK_Motor_Data_Read(FDCAN_HandleTypeDef* hcan, uint16_t motor_id);
  * @return 0表示发送入队成功，1表示发送入队失败
  */
 uint8_t LK_Motor_Run(
+    FDCAN_HandleTypeDef *hcan,
+    uint16_t motor_id
+);
+
+uint8_t LK_Motor_Stop(
+    FDCAN_HandleTypeDef *hcan,
+    uint16_t motor_id
+);
+
+uint8_t LK_Motor_Off(
     FDCAN_HandleTypeDef *hcan,
     uint16_t motor_id
 );
