@@ -1,208 +1,101 @@
 #include "All_Task.h"
-#include "cmsis_os2.h"
+
+#include "Gimbal_Task.h"
 #include "IMU_Task.h"
-#include "Vofa.h"
-#include  "usart.h"
+#include "Offline_Detector.h"
 #include "Robot_Config.h"
-#include "fdcan.h"
-#include "BSP_FDCAN.h"
-#include "MF9025_Test.h"
+#include "Vofa.h"
+#include "cmsis_os2.h"
+#include "usart.h"
 
-
-/**
- * @brief IMU任务
- *
- * 当前阶段暂时使用RTOS Tick轮询。
- * 等BMI088数据链路、坐标系和校准功能验证完成后，
- * 再改为DRDY中断通知。
- */
 void IMU_Task(void *argument)
 {
-  (void)argument;
-
-    /*
-    * 当前FreeRTOS Tick周期为1 ms，
-    * 因此每次增加1 Tick，对应IMU任务目标频率1000 Hz。
-    *
-    * 这是函数内部常量，不会产生额外全局符号。
-    */
-    const uint32_t period_ticks =1U;
-
-
-    /*
-     * 保存绝对唤醒时刻。
-     *
-     * 后续每轮都在这个基准上累加，而不是从当前时刻重新延时，
-     * 从而避免任务执行时间逐轮累积到周期中。
-     */
-    uint32_t next_wakeup_tick =osKernelGetTickCount();
-
-    for (;;)
-    {
-        /*
-         * 执行一次IMU模块更新：
-         * - 计算真实dt
-         * - 读取BMI088
-         * - 更新模块状态
-         */
-        IMU_Update();
-        /*
-         * 计算下一次绝对唤醒时刻。
-         */
-        next_wakeup_tick+=period_ticks;
-
-        /*
-         * 阻塞到指定的绝对系统Tick。
-         */
-        (void)osDelayUntil(next_wakeup_tick);
-    }
-}
-
-/**
- * @brief MF9025V2单电机速度-电流双环PID任务
- */
-void Motor_Task(void *argument)
-{
     (void)argument;
-
-    /**
-     * 等待H7、FDCAN和电机完成上电。
-     */
-    (void)osDelay(1000U);
-
-    /*
-     * 原速度为-60rpm，翻倍后为-120rpm。
-     * -120rpm × 6 = -720度/秒。
-     */
-    (void)MF9025_Test_PID_Init(
-        &mf9025,
-        &hfdcan1,
-        2U,
-        -720.0f
-    );
-
-    /**
-     * 等待驱动器处理运行命令。
-     */
-    (void)osDelay(200U);
-
-    /* 电流环1kHz运行，速度环由控制函数内部10分频到100Hz。 */
     uint32_t next_wakeup_tick = osKernelGetTickCount();
 
     for (;;)
     {
-        MF9025_Test_PID_Update(&mf9025);
-
+        IMU_Update();
         next_wakeup_tick += 1U;
         (void)osDelayUntil(next_wakeup_tick);
     }
 }
 
+void Motor_Task(void *argument)
+{
+    (void)argument;
+    Gimbal_Init();
+
+    /* 等待接收机、IMU 和电机驱动上电；期间控制状态保持 DISARMED。 */
+    (void)osDelay(500U);
+    uint32_t next_wakeup_tick = osKernelGetTickCount();
+
+    for (;;)
+    {
+        Gimbal_Update();
+        next_wakeup_tick += 1U;
+        (void)osDelayUntil(next_wakeup_tick);
+    }
+}
 
 /**
- * @brief 通过USART1向VOFA+发送IMU调试波形
+ * @brief VOFA JustFloat 100 Hz 调试输出（USART1，115200）。
  *
- * 输出频率：100Hz
- *
- * I0：陀螺仪X轴角速度，rad/s
- * I1：陀螺仪Y轴角速度，rad/s
- * I2：陀螺仪Z轴角速度，rad/s
- * I3：Pitch角，deg
- * I4：Yaw角，deg
- * I5：连续Yaw角，deg
+ * ch0..3: pitch/yaw 实际角与目标角(deg)
+ * ch4..7: pitch/yaw 实际角速度与目标角速度(deg/s)
+ * ch8..9: pitch/yaw A1 电流命令原始值
+ * ch10:   云台状态；ch11: 故障位掩码
  */
 void StartTask01(void *argument)
 {
     (void)argument;
-
-    /**
-     * FreeRTOS Tick为1ms。
-     * 10 Tick发送一次，即100Hz。
-     */
-    const uint32_t output_period_ticks = 10U;
-
-    uint32_t next_wakeup_tick =
-        osKernelGetTickCount();
+    uint32_t next_wakeup_tick = osKernelGetTickCount();
 
     for (;;)
     {
-        next_wakeup_tick += output_period_ticks;
+        IMU_Data_t imu;
+        Gimbal_Status_t gimbal;
+        (void)IMU_GetSnapshot(&imu);
+        (void)Gimbal_GetStatusSnapshot(&gimbal);
 
-        (void)osDelayUntil(next_wakeup_tick);
-
-        /**
-         * 获取IMU模块的只读数据。
-         */
-        const IMU_Data_t *imu =
-            IMU_GetData();
-
-        if (imu == NULL)
-        {
-            continue;
-        }
-
-        /**
-         * 只有零漂校准和姿态解算完成后才发送。
-         */
-        if (imu->status.state != IMU_STATE_RUNNING)
-        {
-            continue;
-        }
-
-        /**
-         * USART1发送JustFloat数据。
-         */
-
-        /*
         VOFA_JustFloat(
             &huart1,
+            12U,
+            imu.attitude.pitch_deg,
+            gimbal.pitch_target_deg,
+            imu.attitude.yaw_total_deg,
+            gimbal.yaw_target_deg,
+            imu.attitude.pitch_rate_deg_s,
+            gimbal.pitch_target_rate_deg_s,
+            imu.attitude.yaw_rate_deg_s,
+            gimbal.yaw_target_rate_deg_s,
+            (float)gimbal.pitch_iq_command,
+            (float)gimbal.yaw_iq_command,
+            (float)gimbal.state,
+            (float)gimbal.fault_flags);
 
-
-
-
-
-
-            6U,
-
-            imu->measurement.gyro_corrected_rad_s[0],
-            imu->measurement.gyro_corrected_rad_s[1],
-            imu->measurement.gyro_corrected_rad_s[2],
-
-            imu->attitude.pitch_deg,
-            imu->attitude.yaw_deg,
-            imu->attitude.yaw_total_deg
-        );
-
-        */
-        VOFA_JustFloat(
-    &huart1,
-    6U,
-    1.0f,
-    2.0f,
-    3.0f,
-    4.0f,
-    5.0f,
-    6.0f
-);
-
-
-
+        next_wakeup_tick += 10U;
+        (void)osDelayUntil(next_wakeup_tick);
     }
 }
 
-
-
-
-
-
-
-
-
 /**
- * @brief App层定时器周期回调
+ * @brief 50 Hz 离线监测，不占用 1 kHz 控制任务的执行时间。
  */
-void MY_TIM_PeriodElapsedCallback(
-    TIM_HandleTypeDef *htim)
+void StartTask02(void *argument)
+{
+    (void)argument;
+    uint32_t next_wakeup_tick = osKernelGetTickCount();
+
+    for (;;)
+    {
+        Offline_Monitor();
+        next_wakeup_tick += 20U;
+        (void)osDelayUntil(next_wakeup_tick);
+    }
+}
+
+void MY_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
     (void)htim;
 }

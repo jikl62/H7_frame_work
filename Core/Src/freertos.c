@@ -51,21 +51,21 @@
 osThreadId_t IMUHandle;
 const osThreadAttr_t IMU_attributes = {
   .name = "IMU",
-  .stack_size = 256 * 4,
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityRealtime,
 };
 /* Definitions for Motor */
 osThreadId_t MotorHandle;
 const osThreadAttr_t Motor_attributes = {
   .name = "Motor",
-  .stack_size = 256 * 4,
+  .stack_size = 384 * 4,
   .priority = (osPriority_t) osPriorityAboveNormal,
 };
 /* Definitions for Command */
 osThreadId_t CommandHandle;
 const osThreadAttr_t Command_attributes = {
   .name = "Command",
-  .stack_size = 128 * 4,
+  .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityHigh1,
 };
 /* Definitions for Task01 */
@@ -79,7 +79,7 @@ const osThreadAttr_t Task01_attributes = {
 osThreadId_t Task02Handle;
 const osThreadAttr_t Task02_attributes = {
   .name = "Task02",
-  .stack_size = 256 * 4,
+  .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityNormal2,
 };
 
@@ -243,6 +243,20 @@ __weak void StartTask02(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+
+void vApplicationStackOverflowHook(
+    TaskHandle_t task,
+    char *task_name)
+{
+  (void)task;
+  (void)task_name;
+  Error_Handler();
+}
+
+void vApplicationMallocFailedHook(void)
+{
+  Error_Handler();
+}
 
 /* USER CODE END Application */
 
